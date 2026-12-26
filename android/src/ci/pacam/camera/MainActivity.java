@@ -157,6 +157,10 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
         if (pending != null) askApproval(pending);
         if (granted(Manifest.permission.CAMERA)) {
             begin();
+            if (Build.VERSION.SDK_INT >= 33 && !permissionAsked && !granted("android.permission.POST_NOTIFICATIONS")) {
+                permissionAsked = true; // mise à jour depuis une version sans notification
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 3);
+            }
         } else if (!permissionAsked) {
             permissionAsked = true;
             List<String> p = new ArrayList<String>();
