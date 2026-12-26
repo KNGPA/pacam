@@ -48,7 +48,10 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
     private Mic mic;
     private List<Lens> lenses = new ArrayList<Lens>();
     private Lens lens;
-    private boolean started, permissionAsked;
+    private static MainActivity current;
+    /** running : PACAM est en marche ; visible : l'app est à l'écran ; resumed : elle est au premier plan. */
+    private boolean running, visible, resumed, permissionAsked, surfaceReady, previewInUse;
+    private Server.Client pending;
     private float zoom = 1;
     private int exposure;
     private boolean torch, aeLock, orientationLocked;
@@ -59,7 +62,7 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
     private Size previewSize = new Size(16, 9);
     private TextView state, address, message;
     private View controls, black;
-    private TextView bLens, bQuality, bMic, bTorch, bExpo, bFocus, bOrient;
+    private TextView bLens, bQuality, bMic, bTorch, bExpo, bFocus, bOrient, bBack;
     private TextView zoomText, expoText;
     private SeekBar zoomBar, expoBar;
 
@@ -80,6 +83,7 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        current = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) {
             try { // image jusque sous l'encoche
@@ -103,36 +107,78 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
 
     @Override protected void onDestroy() {
         ((DisplayManager) getSystemService(Context.DISPLAY_SERVICE)).unregisterDisplayListener(displayListener);
+        shutdown();
         engine.quit();
+        if (current == this) current = null;
         super.onDestroy();
+    }
+
+    /** Bouton « Arrêter » de la notification. */
+    static void stopFromNotification() {
+        MainActivity a = current;
+        if (a == null) return;
+        a.shutdown();
+        a.finishAndRemoveTask();
+    }
+
+    /** Arrête la caméra, le micro et la liaison. */
+    private void shutdown() {
+        if (!running) return;
+        running = false;
+        FilmService.hide(this);
+        if (approval != null) approval.dismiss();
+        pending = null;
+        server.stop();
+        mic.stop();
+        engine.stop();
+    }
+
+    @Override public void onBackPressed() {
+        if (running && settings.background) moveTaskToBack(true);
+        else super.onBackPressed();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        updateRotation();
+    }
+
+    @Override protected void onPause() {
+        // En quittant l'app, l'écran repasse en portrait : l'image envoyée à OBS ne doit pas tourner.
+        resumed = false;
+        super.onPause();
     }
 
     @Override protected void onStart() {
         super.onStart();
-        started = true;
+        visible = true;
         root.post(tick);
+        if (pending != null) askApproval(pending);
         if (granted(Manifest.permission.CAMERA)) {
             begin();
         } else if (!permissionAsked) {
             permissionAsked = true;
-            requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 1);
+            List<String> p = new ArrayList<String>();
+            p.add(Manifest.permission.CAMERA);
+            p.add(Manifest.permission.RECORD_AUDIO);
+            if (Build.VERSION.SDK_INT >= 33) p.add("android.permission.POST_NOTIFICATIONS");
+            requestPermissions(p.toArray(new String[0]), 1);
         } else {
             say("PACAM a besoin de la caméra. Autorise-la dans Paramètres > Applications > PACAM > Autorisations.");
         }
     }
 
     @Override protected void onStop() {
-        started = false;
+        visible = false;
         root.removeCallbacks(tick);
-        if (approval != null) approval.dismiss();
-        server.stop();
-        mic.stop();
-        engine.stop();
+        if (!settings.background) shutdown();
+        else if (running) restart(); // continue sans aperçu
         super.onStop();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
-        if (!started) return;
+        if (!visible) return;
         if (granted(Manifest.permission.CAMERA)) begin();
         else say("PACAM a besoin de la caméra. Autorise-la dans Paramètres > Applications > PACAM > Autorisations.");
     }
@@ -148,11 +194,18 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
             return;
         }
         say(null);
+        if (running) { // retour à l'écran : la liaison n'a pas été coupée
+            showState();
+            restart();
+            return;
+        }
+        running = true;
         lens = null;
         for (Lens l : lenses) if (l.id.equals(settings.cameraId)) lens = l;
         if (lens == null) for (Lens l : lenses) if (lens == null || (lens.front && !l.front)) lens = l;
         server.start();
         resetLensUi();
+        showState();
         restart();
     }
 
@@ -160,8 +213,13 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
 
     /** Relance la caméra avec les réglages du moment. */
     private void restart() {
-        if (!started || lens == null) return;
+        if (!running || lens == null) return;
         int height = lens.nearestHeight(settings.height);
+        if (!visible) {
+            refreshButtons();
+            open(height, null);
+            return;
+        }
         Size want = lens.previewSize(height);
         refreshButtons();
         if (!want.equals(previewSize)) {
@@ -171,10 +229,14 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
             return; // surfaceChanged rappellera restart()
         }
         SurfaceHolder holder = preview.getHolder();
-        if (holder.getSurface() == null || !holder.getSurface().isValid()
+        if (!surfaceReady || holder.getSurface() == null || !holder.getSurface().isValid()
                 || !holder.getSurfaceFrame().equals(new android.graphics.Rect(0, 0, want.getWidth(), want.getHeight())))
             return;
         updateRotation();
+        open(height, holder.getSurface());
+    }
+
+    private void open(int height, android.view.Surface surface) {
         Engine.Plan p = new Engine.Plan();
         p.lens = lens;
         p.height = height;
@@ -184,7 +246,8 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
         if (!Engine.canEncode(p.hevc, p.height, p.fps) && Engine.canEncode(!p.hevc, p.height, p.fps)) p.hevc = !p.hevc;
         p.bitrate = settings.bitrate(p.height, p.fps, p.hevc);
         p.stream = server.client() != null;
-        p.preview = holder.getSurface();
+        p.preview = surface;
+        previewInUse = surface != null;
         server.maxQueued = Math.max(8, p.fps * 2 / 5); // 0,4 s de retard au plus
         engine.set(zoom, exposure, torch, aeLock);
         engine.start(p);
@@ -193,7 +256,7 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
     }
 
     private void updateRotation() {
-        if (lens == null) return;
+        if (lens == null || !resumed) return;
         int d = getWindowManager().getDefaultDisplay().getRotation() * 90;
         int r = lens.front ? (lens.sensorOrientation + d) % 360 : (lens.sensorOrientation - d + 360) % 360;
         if (r != engine.rotation) {
@@ -211,8 +274,13 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
     @Override public void askApproval(final Server.Client c) {
         runOnUiThread(new Runnable() {
             @Override public void run() {
-                if (!started) return;
+                if (!running) return;
                 if (approval != null) approval.dismiss();
+                pending = c;
+                if (!visible) { // la question sera posée au retour dans l'app
+                    FilmService.show(MainActivity.this, "« " + c.name + " » demande l'accès : touche ici pour répondre", false);
+                    return;
+                }
                 wake();
                 approval = new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Autoriser cet ordinateur ?")
@@ -220,12 +288,14 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
                         .setCancelable(false)
                         .setPositiveButton("Autoriser", new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int w) {
+                                pending = null;
                                 settings.approve(c.id);
                                 c.accept();
                             }
                         })
                         .setNegativeButton("Refuser", new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int w) {
+                                pending = null;
                                 c.refuse();
                             }
                         }).show();
@@ -242,9 +312,11 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
         });
     }
 
-    @Override public void onGone(Server.Client c) {
+    @Override public void onGone(final Server.Client c) {
         runOnUiThread(new Runnable() {
             @Override public void run() {
+                if (!running) return;
+                if (pending == c) pending = null;
                 if (approval != null) approval.dismiss();
                 showState();
                 restart();
@@ -360,12 +432,18 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
             }
         };
         preview.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder h) { }
+            @Override public void surfaceCreated(SurfaceHolder h) {
+                surfaceReady = true;
+            }
             @Override public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {
                 restart();
             }
             @Override public void surfaceDestroyed(SurfaceHolder h) {
+                surfaceReady = false;
+                if (!previewInUse) return; // déjà passée sans aperçu
                 engine.stop();
+                previewInUse = false;
+                if (!visible) restart();
             }
         });
         preview.setOnTouchListener(new View.OnTouchListener() {
@@ -472,6 +550,16 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
                 setRequestedOrientation(orientationLocked ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
                         : ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
                 refreshButtons();
+            }
+        });
+        bBack = button(row, "Arrière-plan", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                settings.background = !settings.background;
+                settings.save();
+                refreshButtons();
+                showState();
+                say(settings.background ? "PACAM continuera de filmer si tu quittes l'app. Une notification le rappellera."
+                        : "PACAM s'arrêtera de filmer dès que tu quittes l'app.");
             }
         });
         button(row, "Écran noir", new View.OnClickListener() {
@@ -585,6 +673,7 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
         lit(bFocus, engine.focusLocked());
         bFocus.setVisibility(lens.autofocus ? View.VISIBLE : View.GONE);
         lit(bOrient, orientationLocked);
+        lit(bBack, settings.background);
         zoomText.setText(String.format(Locale.FRANCE, "%.1fx", zoom));
         expoText.setText(String.format(Locale.FRANCE, "%+.1f", exposure * lens.exposureStep));
     }
@@ -684,6 +773,9 @@ public final class MainActivity extends Activity implements Server.Listener, Eng
         state.setText(c == null ? "PACAM  en attente d'OBS" : "PACAM  filme pour " + c.name + (c.cable ? " (câble)" : ""));
         state.setTextColor(c == null ? INK : AMBER);
         showAddress();
+        if (!running) return;
+        if (settings.background) FilmService.show(this, c == null ? "En attente d'OBS" : "Filme pour " + c.name, c != null);
+        else FilmService.hide(this);
     }
 
     private void showAddress() {

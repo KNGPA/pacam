@@ -151,12 +151,14 @@ final class Engine {
         close();
         plan = p;
         final int e = epoch;
-        if (p.preview == null || !p.preview.isValid()) return;
+        // Sans aperçu, la caméra ne tourne que si OBS regarde (arrière-plan).
+        if (p.preview == null ? !p.stream : !p.preview.isValid()) return;
         try {
             if (p.stream) encoder = new Encoder(p);
         } catch (Exception x) {
             listener.onEngineError("Ce téléphone ne peut pas encoder en " + p.height + "p à " + p.fps
                     + " images/s. Choisis une qualité plus basse.");
+            if (p.preview == null) return;
             // l'aperçu reste utilisable
         }
         try {
@@ -192,9 +194,9 @@ final class Engine {
     private void configure(final int e) {
         try {
             List<Surface> out = new ArrayList<Surface>();
-            out.add(plan.preview);
+            if (plan.preview != null) out.add(plan.preview);
             request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
-            request.addTarget(plan.preview);
+            if (plan.preview != null) request.addTarget(plan.preview);
             if (encoder != null) {
                 out.add(encoder.input);
                 request.addTarget(encoder.input);

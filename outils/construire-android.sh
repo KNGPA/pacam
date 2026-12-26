@@ -11,9 +11,9 @@ if [ ! -f "$K" ]; then
   keytool -genkeypair -keystore "$K" -storetype PKCS12 -storepass:file "$P" -alias pacam -keyalg RSA -keysize 2048 -validity 12000 -dname "CN=PACAM"
 fi
 FW=$(ls /usr/share/android-framework-res/framework-res.apk)
-aapt package -f -M "$R/android/AndroidManifest.xml" -S "$R/android/res" -I "$FW" -0 arsc -F "$B/a.apk"
+aapt package -f -M "$R/android/AndroidManifest.xml" -S "$R/android/res" -I "$FW" -0 arsc -J "$B" -F "$B/a.apk"
 mkdir "$B/c"
-javac -source 8 -target 8 -Xlint:-options -encoding UTF-8 -bootclasspath /usr/lib/android-sdk/platforms/android-23/android.jar -d "$B/c" "$R"/android/src/ci/pacam/camera/*.java
+javac -source 8 -target 8 -Xlint:-options -encoding UTF-8 -bootclasspath /usr/lib/android-sdk/platforms/android-23/android.jar -d "$B/c" "$R"/android/src/ci/pacam/camera/*.java "$B"/R.java
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/classes.dex" "$B/c"
 (cd "$B" && aapt add a.apk classes.dex >/dev/null)
 zipalign -f 4 "$B/a.apk" "$B/b.apk"

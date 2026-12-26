@@ -12,7 +12,7 @@ final class Settings {
     String cameraId;
     int height, fps, mbps;
     String codec;
-    boolean mic;
+    boolean mic, background;
 
     Settings(Context c) {
         p = c.getSharedPreferences("pacam", Context.MODE_PRIVATE);
@@ -22,11 +22,13 @@ final class Settings {
         mbps = p.getInt("mbps", 0);
         codec = p.getString("codec", "h264");
         mic = p.getBoolean("mic", true);
+        background = p.getBoolean("background", true);
     }
 
     void save() {
         p.edit().putString("camera", cameraId).putInt("height", height).putInt("fps", fps)
-                .putInt("mbps", mbps).putString("codec", codec).putBoolean("mic", mic).apply();
+                .putInt("mbps", mbps).putString("codec", codec).putBoolean("mic", mic)
+                .putBoolean("background", background).apply();
     }
 
     boolean isApproved(String id) {
