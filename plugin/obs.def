@@ -60,3 +60,5 @@ EXPORTS
   text_lookup_destroy
   text_lookup_getstr
   video_format_get_parameters_for_format
+  obs_find_module_file
+  os_get_abs_path_ptr
