@@ -1,0 +1,5 @@
+PACAM utilise :
+- FFmpeg 6.1 (libavcodec, libavutil), licence LGPL 2.1 ou ultérieure, https://ffmpeg.org
+- QR Code generator de Project Nayuki, licence MIT, https://www.nayuki.io
+- C++/WinRT de Microsoft, licence MIT
+- adb (Android Debug Bridge) de Google, licence Apache 2.0, https://developer.android.com/tools/adb
