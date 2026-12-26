@@ -1,0 +1,11 @@
+build/
+stage/
+dist/
+obs-src/
+ff/
+*.lib
+.gradle/
+*.ipa
+local.properties
+__pycache__/
+*.xcodeproj/
