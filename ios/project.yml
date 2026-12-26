@@ -1,0 +1,39 @@
+name: PACAM
+options:
+  bundleIdPrefix: ci.pacam
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  PACAM:
+    type: application
+    platform: iOS
+    sources: [PACAM]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ci.pacam.camera
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: "NO"
+    info:
+      path: PACAM/Info.plist
+      properties:
+        CFBundleDisplayName: PACAM
+        CFBundleDevelopmentRegion: fr
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UIUserInterfaceStyle: Dark
+        NSCameraUsageDescription: PACAM envoie l'image de la caméra à OBS, sur ton ordinateur.
+        NSMicrophoneUsageDescription: PACAM envoie le son du micro à OBS, sur ton ordinateur.
+        NSLocalNetworkUsageDescription: PACAM parle à OBS sur ton réseau local.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
